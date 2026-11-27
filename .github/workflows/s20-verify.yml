@@ -1,0 +1,46 @@
+# Fork-only verification for cloudflare/workers-sdk PR branches (run_ci.sh replaces the upstream workflows with this file).
+# Builds wrangler and deploy-helpers, then runs the changed tests, type checks, lint/format of changed files and the changeset check.
+name: s20-verify
+on: push
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: "--max_old_space_size=8192"
+      CHANGED: >-
+        packages/wrangler/src/containers/config.ts
+        packages/deploy-helpers/src/deploy/helpers/durable-object-container-applications.ts
+        packages/deploy-helpers/tests/durable-object-container-applications.test.ts
+        packages/wrangler/src/__tests__/containers/config.test.ts
+        packages/wrangler/src/__tests__/containers/deploy.test.ts
+        packages/wrangler/src/__tests__/deploy/durable-objects.test.ts
+        .changeset/deploy-applied-migrations-without-containers.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Dependencies
+        uses: ./.github/actions/install-dependencies
+      - name: Build wrangler and deploy-helpers with their dependencies
+        run: pnpm turbo build --filter=wrangler... --filter=@cloudflare/deploy-helpers...
+      - name: Test deploy-helpers (changed file)
+        if: ${{ !cancelled() }}
+        run: pnpm -F @cloudflare/deploy-helpers test:ci tests/durable-object-container-applications.test.ts
+      - name: Test wrangler (changed files)
+        if: ${{ !cancelled() }}
+        run: pnpm -F wrangler test:ci src/__tests__/containers/config.test.ts src/__tests__/containers/deploy.test.ts src/__tests__/deploy/durable-objects.test.ts
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: pnpm turbo check:type type:tests --filter=wrangler --filter=@cloudflare/deploy-helpers
+      - name: Format check (changed files)
+        if: ${{ !cancelled() }}
+        run: pnpm oxfmt --check $CHANGED
+      - name: Lint (changed source and test files)
+        if: ${{ !cancelled() }}
+        run: pnpm oxlint --deny-warnings --type-aware $(echo $CHANGED | tr ' ' '\n' | grep '\.ts$')
+      - name: Changesets
+        if: ${{ !cancelled() }}
+        run: node -r esbuild-register tools/deployments/validate-changesets.ts
